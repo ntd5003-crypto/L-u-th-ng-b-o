@@ -26,66 +26,60 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Check project
-        run: |
-          chmod +x gradlew
-          test -f app/build.gradle
-          test -f settings.gradle
-          test -f gradle/wrapper/gradle-wrapper.jar
-
-      - name: Build APK
-        run: |
-          ./gradlew --no-daemon clean :app:assembleDebug
-
-      - name: Align and sign APK
+      - name: Find Android project
+        id: project
         shell: bash
         run: |
-          set -euo pipefail
+          if [ -f "./gradlew" ]; then
+            DIR="."
+          elif [ -f "./notification-vault-3.1.1/gradlew" ]; then
+            DIR="./notification-vault-3.1.1"
+          else
+            DIR=$(find . -type f -name gradlew \
+              -not -path "*/.gradle/*" | head -n 1 | xargs -r dirname)
+          fi
 
-          BUILD_TOOLS="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)"
-
-          APK=$(find app/build/outputs/apk/debug -name "*.apk" -type f | head -n 1)
-
-          if [ -z "$APK" ]; then
-            echo "ERROR: APK not found"
+          if [ -z "$DIR" ] || [ ! -f "$DIR/gradlew" ]; then
+            echo "ERROR: Khong tim thay gradlew"
+            find . -maxdepth 4 -type f | head -100
             exit 1
           fi
 
+          echo "project_dir=$DIR" >> "$GITHUB_OUTPUT"
+          echo "Project found: $DIR"
+
+      - name: Build APK
+        shell: bash
+        run: |
+          cd "${{ steps.project.outputs.project_dir }}"
+          chmod +x gradlew
+          ./gradlew --no-daemon clean :app:assembleDebug
+
+      - name: Prepare APK
+        shell: bash
+        run: |
+          set -e
+
+          PROJECT="${{ steps.project.outputs.project_dir }}"
           mkdir -p release
 
-          "${BUILD_TOOLS}/zipalign" -f -p 4 \
-            "$APK" release/NotiVault-aligned.apk
+          APK=$(find "$PROJECT/app/build/outputs/apk/debug" \
+            -type f -name "*.apk" | head -n 1)
 
-          keytool -genkeypair \
-            -noprompt \
-            -keystore "$RUNNER_TEMP/notivault.jks" \
-            -storepass android \
-            -keypass android \
-            -alias notivault \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=NotiVault"
+          if [ -z "$APK" ]; then
+            echo "ERROR: Khong tim thay APK"
+            exit 1
+          fi
 
-          "${BUILD_TOOLS}/apksigner" sign \
-            --ks "$RUNNER_TEMP/notivault.jks" \
-            --ks-key-alias notivault \
-            --ks-pass pass:android \
-            --key-pass pass:android \
-            --v1-signing-enabled true \
-            --v2-signing-enabled true \
-            --v3-signing-enabled true \
-            --out release/NotiVault-CaptureAll-Vietnamese.apk \
-            release/NotiVault-aligned.apk
+          cp "$APK" release/NotiVault-CaptureAll-Vietnamese.apk
 
-          "${BUILD_TOOLS}/apksigner" verify \
-            --verbose \
+      - name: Verify APK signature
+        run: |
+          APK=$(find "$ANDROID_HOME/build-tools" \
+            -name apksigner -type f | sort -V | tail -n 1)
+
+          "$APK" verify --verbose \
             release/NotiVault-CaptureAll-Vietnamese.apk
-
-          rm release/NotiVault-aligned.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
