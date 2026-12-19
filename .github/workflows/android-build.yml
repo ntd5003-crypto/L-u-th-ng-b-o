@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout source
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Setup Java 21
@@ -26,59 +26,68 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Find Android project
-        id: project
-        shell: bash
-        run: |
-          if [ -f "./gradlew" ]; then
-            DIR="."
-          elif [ -f "./notification-vault-3.1.1/gradlew" ]; then
-            DIR="./notification-vault-3.1.1"
-          else
-            DIR=$(find . -type f -name gradlew \
-              -not -path "*/.gradle/*" | head -n 1 | xargs -r dirname)
-          fi
+      - name: Install unzip
+        run: sudo apt-get update && sudo apt-get install -y unzip
 
-          if [ -z "$DIR" ] || [ ! -f "$DIR/gradlew" ]; then
-            echo "ERROR: Khong tim thay gradlew"
-            find . -maxdepth 4 -type f | head -100
-            exit 1
-          fi
-
-          echo "project_dir=$DIR" >> "$GITHUB_OUTPUT"
-          echo "Project found: $DIR"
-
-      - name: Build APK
-        shell: bash
-        run: |
-          cd "${{ steps.project.outputs.project_dir }}"
-          chmod +x gradlew
-          ./gradlew --no-daemon clean :app:assembleDebug
-
-      - name: Prepare APK
+      - name: Extract source ZIP
         shell: bash
         run: |
           set -e
 
-          PROJECT="${{ steps.project.outputs.project_dir }}"
-          mkdir -p release
+          ZIP=$(find . -maxdepth 2 -type f \
+            -iname "NotiVault-3.1.1-CaptureAll-Optimized-Vietnamese-Source*.zip" \
+            | head -n 1)
 
-          APK=$(find "$PROJECT/app/build/outputs/apk/debug" \
-            -type f -name "*.apk" | head -n 1)
-
-          if [ -z "$APK" ]; then
-            echo "ERROR: Khong tim thay APK"
+          if [ -z "$ZIP" ]; then
+            echo "ERROR: Khong tim thay file ZIP ma nguon"
             exit 1
           fi
 
+          echo "Found: $ZIP"
+
+          mkdir -p source
+          unzip -q "$ZIP" -d source
+
+          GRADLEW=$(find source -type f -name gradlew | head -n 1)
+
+          if [ -z "$GRADLEW" ]; then
+            echo "ERROR: ZIP khong co gradlew"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$GRADLEW")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Project: $PROJECT_DIR"
+          ls -la "$PROJECT_DIR"
+
+      - name: Build APK
+        shell: bash
+        run: |
+          cd "$PROJECT_DIR"
+          chmod +x gradlew
+          ./gradlew --no-daemon clean :app:assembleDebug
+
+      - name: Verify APK
+        shell: bash
+        run: |
+          set -e
+
+          APK=$(find "$PROJECT_DIR/app/build/outputs/apk/debug" \
+            -type f -name "*.apk" | head -n 1)
+
+          if [ -z "$APK" ]; then
+            echo "ERROR: APK khong duoc tao"
+            exit 1
+          fi
+
+          mkdir -p release
           cp "$APK" release/NotiVault-CaptureAll-Vietnamese.apk
 
-      - name: Verify APK signature
-        run: |
-          APK=$(find "$ANDROID_HOME/build-tools" \
-            -name apksigner -type f | sort -V | tail -n 1)
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" \
+            -type f -name apksigner | sort -V | tail -n 1)
 
-          "$APK" verify --verbose \
+          "$APKSIGNER" verify --verbose \
             release/NotiVault-CaptureAll-Vietnamese.apk
 
       - name: Upload APK
